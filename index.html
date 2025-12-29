@@ -1,0 +1,841 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>万能PNGコンバーター</title>
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- PDF.js (PDF handling) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+    <script>
+        pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+    </script>
+
+    <!-- JSZip (for zipping files & reading pptx/docx structure) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+    <!-- FileSaver.js (helper for saving files) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/FileSaver.js/2.0.5/FileSaver.min.js"></script>
+
+    <!-- SheetJS (Excel handling) -->
+    <script src="https://cdn.sheetjs.com/xlsx-latest/package/dist/xlsx.full.min.js"></script>
+    
+    <!-- Mammoth.js (Word handling) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.min.js"></script>
+    
+    <!-- html2canvas (DOM to Image) -->
+    <script src="https://html2canvas.hertzen.com/dist/html2canvas.min.js"></script>
+
+    <!-- Google Fonts -->
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700&display=swap" rel="stylesheet">
+    
+    <!-- Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+
+    <style>
+        body {
+            font-family: 'Noto Sans JP', sans-serif;
+            background-color: #f3f4f6;
+        }
+        .drop-zone {
+            transition: all 0.3s ease;
+            background-image: url("data:image/svg+xml,%3csvg width='100%25' height='100%25' xmlns='http://www.w3.org/2000/svg'%3e%3crect width='100%25' height='100%25' fill='none' rx='20' ry='20' stroke='%23CBD5E1FF' stroke-width='4' stroke-dasharray='12%2c 12' stroke-dashoffset='0' stroke-linecap='square'/%3e%3c/svg%3e");
+        }
+        .drop-zone.dragover {
+            background-color: #eff6ff;
+            background-image: url("data:image/svg+xml,%3csvg width='100%25' height='100%25' xmlns='http://www.w3.org/2000/svg'%3e%3crect width='100%25' height='100%25' fill='none' rx='20' ry='20' stroke='%233B82F6FF' stroke-width='4' stroke-dasharray='12%2c 12' stroke-dashoffset='0' stroke-linecap='square'/%3e%3c/svg%3e");
+            transform: scale(1.01);
+        }
+        .loader {
+            border: 3px solid #f3f3f3;
+            border-radius: 50%;
+            border-top: 3px solid #3b82f6;
+            width: 24px;
+            height: 24px;
+            -webkit-animation: spin 1s linear infinite;
+            animation: spin 1s linear infinite;
+        }
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+        .preview-card {
+            transition: transform 0.2s;
+        }
+        .preview-card:hover {
+            transform: translateY(-2px);
+        }
+        
+        /* --- Rendering Areas --- */
+        
+        /* Base hidden container */
+        #renderContainer {
+            position: absolute;
+            left: -9999px;
+            top: 0;
+            /* Allow content to size naturally but keep it isolated */
+        }
+
+        /* A4 Paper Style for Word/Excel/Text */
+        .a4-paper {
+            width: 794px; /* A4 width at 96dpi approx */
+            min-height: 1123px; /* A4 height */
+            background: white;
+            padding: 48px; /* Approx 2.54cm margins */
+            box-sizing: border-box;
+            position: relative;
+            color: #333;
+            font-family: 'Times New Roman', 'Noto Sans JP', serif;
+            line-height: 1.6;
+        }
+        
+        /* Excel Specifics */
+        .excel-sheet {
+            font-family: 'Calibri', 'Noto Sans JP', sans-serif;
+            font-size: 11pt;
+        }
+        .excel-sheet table {
+            border-collapse: collapse;
+            width: 100%;
+        }
+        .excel-sheet td, .excel-sheet th {
+            border: 1px solid #d1d5db;
+            padding: 4px 8px;
+            min-width: 50px;
+        }
+        .excel-sheet th {
+            background-color: #f3f4f6;
+            font-weight: bold;
+            text-align: center;
+        }
+
+        /* Word Specifics */
+        .word-doc h1 { font-size: 24pt; font-weight: bold; margin-bottom: 12pt; border-bottom: 1px solid #eee; }
+        .word-doc h2 { font-size: 18pt; font-weight: bold; margin-top: 18pt; margin-bottom: 6pt; color: #2c5282; }
+        .word-doc h3 { font-size: 14pt; font-weight: bold; margin-top: 12pt; margin-bottom: 6pt; }
+        .word-doc p { margin-bottom: 10pt; text-align: justify; }
+        .word-doc ul, .word-doc ol { margin-left: 24pt; margin-bottom: 10pt; }
+        .word-doc table { border-collapse: collapse; width: 100%; margin-bottom: 12pt; }
+        .word-doc td, .word-doc th { border: 1px solid #000; padding: 6px; }
+
+        /* PowerPoint Slide Style */
+        .ppt-slide {
+            width: 960px; /* 16:9 aspect mostly */
+            height: 540px;
+            background: white;
+            padding: 40px;
+            box-sizing: border-box;
+            position: relative;
+            display: flex;
+            flex-direction: column;
+            border: 1px solid #e2e8f0;
+            font-family: 'Calibri', 'Noto Sans JP', sans-serif;
+        }
+        .ppt-header {
+            font-size: 32px;
+            color: #1e3a8a;
+            font-weight: bold;
+            margin-bottom: 30px;
+            border-bottom: 4px solid #fbbf24;
+            padding-bottom: 10px;
+        }
+        .ppt-content {
+            font-size: 20px;
+            color: #334155;
+            flex-grow: 1;
+            white-space: pre-wrap;
+            line-height: 1.5;
+        }
+        .ppt-footer {
+            position: absolute;
+            bottom: 10px;
+            right: 20px;
+            font-size: 14px;
+            color: #94a3b8;
+        }
+
+    </style>
+</head>
+<body class="min-h-screen text-slate-800 flex flex-col">
+
+    <!-- Header -->
+    <header class="bg-white shadow-sm sticky top-0 z-50">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
+            <div class="flex items-center gap-2">
+                <i data-lucide="image" class="text-blue-600 w-8 h-8"></i>
+                <h1 class="text-xl font-bold bg-clip-text text-transparent bg-gradient-to-r from-blue-600 to-indigo-600">
+                    万能PNGコンバーター
+                </h1>
+            </div>
+            <div class="flex items-center gap-4">
+                <button onclick="clearAll()" class="text-sm text-slate-500 hover:text-red-500 font-medium transition-colors hidden sm:block">
+                    すべてクリア
+                </button>
+                <button onclick="openHelp()" class="p-2 text-slate-500 hover:bg-slate-100 rounded-full transition-colors" title="使い方とヘルプ">
+                    <i data-lucide="menu" class="w-6 h-6"></i>
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- Main Content -->
+    <main class="flex-grow max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 w-full">
+        
+        <!-- Intro Text -->
+        <div class="text-center mb-8">
+            <p class="text-slate-600 mb-2">
+                <span class="font-bold text-slate-700">PDF、画像ファイル</span>をドラッグ＆ドロップしてPNGに変換します。
+                <br class="sm:hidden">
+                <span class="text-sm text-slate-500 font-normal">（Officeファイルなども簡易変換に対応）</span>
+            </p>
+            <p class="text-xs text-slate-400">データはサーバーに送信されず、すべてお使いのブラウザ内で安全に処理されます。</p>
+        </div>
+
+        <!-- Upload Area -->
+        <div id="dropZone" class="drop-zone w-full h-64 rounded-3xl bg-white flex flex-col items-center justify-center cursor-pointer mb-12 group relative overflow-hidden">
+            <input type="file" id="fileInput" class="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10" multiple 
+                accept="image/*,.pdf,.txt,.md,.json,.js,.css,.html,.csv,.xlsx,.xls,.docx,.pptx">
+            
+            <div class="flex flex-col items-center pointer-events-none transition-transform group-hover:scale-110 duration-300">
+                <div class="w-16 h-16 bg-blue-50 rounded-full flex items-center justify-center mb-4 text-blue-500">
+                    <i data-lucide="upload-cloud" class="w-8 h-8"></i>
+                </div>
+                <h3 class="text-lg font-bold text-slate-700">ファイルをここにドロップ</h3>
+                <p class="text-sm text-slate-500 mt-1">またはクリックして選択</p>
+                <div class="flex gap-2 mt-4 flex-wrap justify-center items-center">
+                    <!-- Main Supported Types -->
+                    <span class="px-2 py-1 bg-red-100 text-red-700 rounded text-xs font-bold shadow-sm">PDF</span>
+                    <span class="px-2 py-1 bg-slate-100 text-slate-700 rounded text-xs font-bold shadow-sm">IMG</span>
+                    
+                    <span class="text-slate-300 mx-1">|</span>
+                    
+                    <!-- Bonus/Experimental Types -->
+                    <span class="px-2 py-1 bg-green-50 text-green-600 rounded text-[10px] border border-green-100">Excel*</span>
+                    <span class="px-2 py-1 bg-blue-50 text-blue-600 rounded text-[10px] border border-blue-100">Word*</span>
+                    <span class="px-2 py-1 bg-orange-50 text-orange-600 rounded text-[10px] border border-orange-100">PPT*</span>
+                </div>
+            </div>
+        </div>
+
+        <!-- Controls & Status -->
+        <div id="controlsArea" class="hidden mb-6 flex flex-wrap items-center justify-between gap-4 bg-white p-4 rounded-xl shadow-sm border border-slate-100">
+            <div class="flex items-center gap-3">
+                <div class="flex items-center gap-2">
+                    <span class="text-sm font-medium text-slate-600">変換済み:</span>
+                    <span id="countBadge" class="bg-blue-100 text-blue-700 text-xs font-bold px-2 py-0.5 rounded-full">0</span>
+                </div>
+                <div id="processingIndicator" class="hidden flex items-center gap-2 text-sm text-amber-600 animate-pulse">
+                    <div class="loader !w-4 !h-4 !border-2"></div>
+                    <span id="processStatusText">処理中...</span>
+                </div>
+            </div>
+            <button onclick="downloadAllAsZip()" id="downloadAllBtn" class="flex items-center gap-2 bg-slate-900 hover:bg-slate-800 text-white px-4 py-2 rounded-lg text-sm font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed">
+                <i data-lucide="download" class="w-4 h-4"></i>
+                すべてZIPでダウンロード
+            </button>
+            <button onclick="clearAll()" class="sm:hidden text-sm text-slate-500 hover:text-red-500 font-medium transition-colors">
+                クリア
+            </button>
+        </div>
+
+        <!-- Output Grid -->
+        <div id="outputGrid" class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6">
+            <!-- Results will be injected here -->
+        </div>
+
+    </main>
+
+    <!-- Footer -->
+    <footer class="bg-white border-t border-slate-200 mt-auto">
+        <div class="max-w-7xl mx-auto px-4 py-6 text-center text-slate-400 text-sm">
+            <p>&copy; 2025 Universal PNG Converter.</p>
+            <p class="text-xs mt-1 text-slate-300">*Officeファイル変換は簡易機能（ベータ版）となります。</p>
+        </div>
+    </footer>
+
+    <!-- Rendering Area (Invisible) -->
+    <div id="renderContainer">
+        <div id="renderArea"></div>
+    </div>
+
+    <!-- Templates -->
+    <template id="cardTemplate">
+        <div class="preview-card bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden group relative flex flex-col">
+            <div class="aspect-[3/4] bg-slate-50 relative overflow-hidden flex items-center justify-center p-2">
+                <img src="" alt="Preview" class="max-w-full max-h-full object-contain shadow-sm bg-white transition-opacity duration-300">
+                <div class="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-2 backdrop-blur-[2px]">
+                    <button class="download-btn bg-white text-slate-900 p-2 rounded-full hover:scale-110 transition-transform shadow-lg" title="ダウンロード">
+                        <i data-lucide="download" class="w-5 h-5"></i>
+                    </button>
+                    <button class="preview-btn bg-white text-slate-900 p-2 rounded-full hover:scale-110 transition-transform shadow-lg" title="拡大表示">
+                        <i data-lucide="maximize-2" class="w-5 h-5"></i>
+                    </button>
+                </div>
+            </div>
+            <div class="p-3 bg-white border-t border-slate-100">
+                <p class="filename text-xs font-medium text-slate-700 truncate mb-1">filename.png</p>
+                <div class="flex justify-between items-center">
+                    <p class="filesize text-[10px] text-slate-400">0 KB</p>
+                    <span class="type-badge text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-500">IMG</span>
+                </div>
+            </div>
+        </div>
+    </template>
+
+    <!-- Lightbox for preview -->
+    <div id="lightbox" class="fixed inset-0 bg-black/90 z-[100] hidden flex items-center justify-center p-4 backdrop-blur-sm" onclick="closeLightbox()">
+        <img id="lightboxImg" src="" class="max-w-full max-h-full object-contain shadow-2xl rounded-lg" onclick="event.stopPropagation()">
+        <button class="absolute top-4 right-4 text-white hover:text-slate-300" onclick="closeLightbox()">
+            <i data-lucide="x" class="w-8 h-8"></i>
+        </button>
+    </div>
+
+    <!-- Help Modal (New) -->
+    <div id="helpModal" class="fixed inset-0 bg-black/50 z-[100] hidden flex items-center justify-center p-4 backdrop-blur-sm transition-opacity" onclick="closeHelp()">
+        <div class="bg-white rounded-2xl shadow-2xl max-w-2xl w-full max-h-[90vh] overflow-y-auto" onclick="event.stopPropagation()">
+            <div class="sticky top-0 bg-white border-b border-slate-100 p-4 flex justify-between items-center z-10">
+                <h2 class="text-xl font-bold text-slate-800 flex items-center gap-2">
+                    <i data-lucide="help-circle" class="text-blue-500 w-6 h-6"></i>
+                    使い方と注意事項
+                </h2>
+                <button onclick="closeHelp()" class="p-1 hover:bg-slate-100 rounded-full transition-colors">
+                    <i data-lucide="x" class="w-6 h-6 text-slate-500"></i>
+                </button>
+            </div>
+            
+            <div class="p-6 space-y-8">
+                <!-- Usage Section -->
+                <section>
+                    <h3 class="text-lg font-bold text-slate-700 mb-3 border-l-4 border-blue-500 pl-3">基本的な使い方</h3>
+                    <ol class="list-decimal list-inside space-y-2 text-slate-600 ml-1">
+                        <li><span class="font-medium text-slate-800">ファイルをドロップ:</span> 画面中央のエリアに変換したいファイルをドラッグ＆ドロップします（複数選択可）。</li>
+                        <li><span class="font-medium text-slate-800">自動変換:</span> ブラウザ内で自動的にPNG画像への変換処理が始まります。</li>
+                        <li><span class="font-medium text-slate-800">確認と保存:</span> 生成された画像をクリックしてプレビューするか、ダウンロードボタンで個別に保存します。</li>
+                        <li><span class="font-medium text-slate-800">一括保存:</span> 「すべてZIPでダウンロード」ボタンを押すと、全画像をまとめて保存できます。</li>
+                    </ol>
+                </section>
+
+                <!-- Office File Warning Section -->
+                <section>
+                    <h3 class="text-lg font-bold text-slate-700 mb-3 border-l-4 border-amber-500 pl-3">Officeファイル変換について（おまけ機能）</h3>
+                    <div class="bg-amber-50 border border-amber-200 rounded-lg p-4 text-sm text-slate-700 space-y-4">
+                        <p>本アプリはサーバーを使わず、ブラウザの機能だけでOfficeファイルを簡易的に再現・画像化します。そのため、Microsoft Office純正のPDF/印刷プレビューとは以下の点で異なります。</p>
+                        
+                        <div class="grid gap-4 md:grid-cols-2">
+                            <div class="bg-white p-3 rounded border border-amber-100">
+                                <strong class="text-green-700 flex items-center gap-1 mb-1">
+                                    <i data-lucide="sheet" class="w-4 h-4"></i> Excel (.xlsx)
+                                </strong>
+                                <ul class="list-disc list-inside text-xs space-y-1 text-slate-600">
+                                    <li>シート全体を1枚の長い画像として出力します（ページ分割されません）。</li>
+                                    <li>複雑なグラフ、図形、条件付き書式は反映されない場合があります。</li>
+                                    <li>フォントはブラウザ標準のものに置き換わります。</li>
+                                </ul>
+                            </div>
+
+                            <div class="bg-white p-3 rounded border border-amber-100">
+                                <strong class="text-blue-700 flex items-center gap-1 mb-1">
+                                    <i data-lucide="file-text" class="w-4 h-4"></i> Word (.docx)
+                                </strong>
+                                <ul class="list-disc list-inside text-xs space-y-1 text-slate-600">
+                                    <li>A4用紙風のレイアウトに変換しますが、改行位置やページ区切りは厳密ではありません。</li>
+                                    <li>ヘッダー、フッター、複雑な段組は崩れることがあります。</li>
+                                </ul>
+                            </div>
+
+                            <div class="bg-white p-3 rounded border border-amber-100 col-span-full">
+                                <strong class="text-orange-700 flex items-center gap-1 mb-1">
+                                    <i data-lucide="monitor" class="w-4 h-4"></i> PowerPoint (.pptx)
+                                </strong>
+                                <ul class="list-disc list-inside text-xs space-y-1 text-slate-600">
+                                    <li><span class="font-bold text-orange-600">テキスト抽出のみ対応:</span> 現在はスライド内の文字情報を抽出し、簡易的なスライド風画像に流し込む方式です。</li>
+                                    <li>画像、図形、背景デザイン、アニメーションは<span class="font-bold">反映されません</span>。</li>
+                                    <li>プレゼン内容のテキスト確認用としてご利用ください。</li>
+                                </ul>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- Privacy Section -->
+                <section>
+                    <h3 class="text-lg font-bold text-slate-700 mb-3 border-l-4 border-slate-500 pl-3">プライバシーについて</h3>
+                    <p class="text-slate-600 text-sm">
+                        このアプリは<span class="font-bold">クライアントサイド（ブラウザ内）</span>ですべての処理を行います。アップロードしたファイルが外部のサーバーに送信されることは一切ありませんので、機密情報を含むファイルでも安心してご利用いただけます。
+                    </p>
+                </section>
+            </div>
+            
+            <div class="bg-slate-50 p-4 text-center border-t border-slate-100">
+                <button onclick="closeHelp()" class="bg-blue-600 hover:bg-blue-700 text-white px-6 py-2 rounded-lg font-medium transition-colors">
+                    閉じる
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // --- Initialization ---
+        lucide.createIcons();
+        const dropZone = document.getElementById('dropZone');
+        const fileInput = document.getElementById('fileInput');
+        const outputGrid = document.getElementById('outputGrid');
+        const controlsArea = document.getElementById('controlsArea');
+        const processingIndicator = document.getElementById('processingIndicator');
+        const processStatusText = document.getElementById('processStatusText');
+        const downloadAllBtn = document.getElementById('downloadAllBtn');
+        const countBadge = document.getElementById('countBadge');
+        const renderArea = document.getElementById('renderArea');
+
+        let convertedFiles = []; // Stores { blob, filename, originalName }
+        let isProcessing = false;
+
+        // --- Event Listeners ---
+        ['dragenter', 'dragover', 'dragleave', 'drop'].forEach(eventName => {
+            dropZone.addEventListener(eventName, preventDefaults, false);
+        });
+
+        function preventDefaults(e) {
+            e.preventDefault();
+            e.stopPropagation();
+        }
+
+        ['dragenter', 'dragover'].forEach(eventName => {
+            dropZone.addEventListener(eventName, () => dropZone.classList.add('dragover'), false);
+        });
+
+        ['dragleave', 'drop'].forEach(eventName => {
+            dropZone.addEventListener(eventName, () => dropZone.classList.remove('dragover'), false);
+        });
+
+        dropZone.addEventListener('drop', handleDrop, false);
+        fileInput.addEventListener('change', handleFiles, false);
+
+        // --- Core Logic ---
+
+        function handleDrop(e) {
+            const dt = e.dataTransfer;
+            const files = dt.files;
+            processFiles(files);
+        }
+
+        function handleFiles() {
+            const files = this.files;
+            processFiles(files);
+            this.value = ''; 
+        }
+
+        async function processFiles(files) {
+            if (files.length === 0) return;
+            
+            showControls();
+            setProcessing(true);
+
+            for (const file of files) {
+                try {
+                    processStatusText.innerText = `${file.name} を処理中...`;
+                    await convertFile(file);
+                } catch (error) {
+                    console.error("Conversion failed for:", file.name, error);
+                    alert(`エラー: ${file.name} を変換できませんでした。\n${error.message}`);
+                }
+            }
+
+            setProcessing(false);
+            processStatusText.innerText = "処理中...";
+            updateCount();
+        }
+
+        async function convertFile(file) {
+            const type = file.type;
+            const name = file.name.toLowerCase();
+
+            // 1. Image Conversion
+            if (type.startsWith('image/')) {
+                await processImage(file);
+            } 
+            // 2. PDF Conversion
+            else if (type === 'application/pdf') {
+                await processPdf(file);
+            }
+            // 3. Excel Conversion
+            else if (name.endsWith('.xlsx') || name.endsWith('.xls') || type.includes('spreadsheet')) {
+                await processExcel(file);
+            }
+            // 4. Word Conversion
+            else if (name.endsWith('.docx') || type.includes('wordprocessing')) {
+                await processWord(file);
+            }
+            // 5. PowerPoint Conversion (Text only fallback with Slide Style)
+            else if (name.endsWith('.pptx') || type.includes('presentation')) {
+                await processPptx(file);
+            }
+            // 6. Text/Code Conversion
+            else if (type.startsWith('text/') || name.match(/\.(json|js|css|html|md|csv|xml|py|java|c|cpp|txt)$/i)) {
+                await processText(file);
+            }
+            // 7. Unsupported
+            else {
+                // Try text fallback
+                try {
+                    await processText(file);
+                } catch (e) {
+                    throw new Error("サポートされていないファイル形式です。");
+                }
+            }
+        }
+
+        // --- Processors ---
+
+        // Image to PNG
+        function processImage(file) {
+            return new Promise((resolve, reject) => {
+                const img = new Image();
+                const url = URL.createObjectURL(file);
+                
+                img.onload = () => {
+                    const canvas = document.createElement('canvas');
+                    canvas.width = img.width;
+                    canvas.height = img.height;
+                    const ctx = canvas.getContext('2d');
+                    ctx.drawImage(img, 0, 0);
+                    
+                    canvas.toBlob((blob) => {
+                        const newName = file.name.replace(/\.[^/.]+$/, "") + ".png";
+                        addResultToGrid(blob, newName, "IMG");
+                        URL.revokeObjectURL(url);
+                        resolve();
+                    }, 'image/png');
+                };
+                
+                img.onerror = reject;
+                img.src = url;
+            });
+        }
+
+        // PDF to PNG
+        async function processPdf(file) {
+            const arrayBuffer = await file.arrayBuffer();
+            const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+            const totalPages = pdf.numPages;
+            const baseName = file.name.replace(/\.[^/.]+$/, "");
+
+            for (let pageNum = 1; pageNum <= totalPages; pageNum++) {
+                const page = await pdf.getPage(pageNum);
+                const viewport = page.getViewport({ scale: 2.0 });
+                const canvas = document.createElement('canvas');
+                const context = canvas.getContext('2d');
+                canvas.height = viewport.height;
+                canvas.width = viewport.width;
+
+                await page.render({
+                    canvasContext: context,
+                    viewport: viewport
+                }).promise;
+
+                await new Promise(resolve => {
+                    canvas.toBlob((blob) => {
+                        const suffix = totalPages > 1 ? `_page-${pageNum}` : '';
+                        const newName = `${baseName}${suffix}.png`;
+                        addResultToGrid(blob, newName, "PDF");
+                        resolve();
+                    }, 'image/png');
+                });
+            }
+        }
+
+        // Excel to PNG (Styled as A4 Paper)
+        async function processExcel(file) {
+            const arrayBuffer = await file.arrayBuffer();
+            const workbook = XLSX.read(arrayBuffer);
+            const baseName = file.name.replace(/\.[^/.]+$/, "");
+
+            for (const sheetName of workbook.SheetNames) {
+                const worksheet = workbook.Sheets[sheetName];
+                const html = XLSX.utils.sheet_to_html(worksheet);
+                
+                // Render with A4 Paper styling
+                renderArea.className = "a4-paper excel-sheet";
+                renderArea.innerHTML = `
+                    <h2 style="font-size:16pt; color:#1e293b; margin-bottom:12pt; border-bottom:2px solid #3b82f6; padding-bottom:4pt;">${sheetName}</h2>
+                    ${html}
+                `;
+
+                // Capture
+                const canvas = await html2canvas(renderArea, {
+                    scale: 2,
+                    backgroundColor: '#ffffff'
+                });
+
+                await new Promise(resolve => {
+                    canvas.toBlob((blob) => {
+                        const suffix = workbook.SheetNames.length > 1 ? `_${sheetName}` : '';
+                        const newName = `${baseName}${suffix}.png`;
+                        addResultToGrid(blob, newName, "XLSX");
+                        resolve();
+                    }, 'image/png');
+                });
+            }
+            renderArea.innerHTML = '';
+            renderArea.className = "";
+        }
+
+        // Word to PNG (Styled as A4 Paper)
+        async function processWord(file) {
+            const arrayBuffer = await file.arrayBuffer();
+            const result = await mammoth.convertToHtml({ arrayBuffer: arrayBuffer });
+            const html = result.value;
+            const baseName = file.name.replace(/\.[^/.]+$/, "");
+
+            // Render with A4 Paper styling
+            renderArea.className = "a4-paper word-doc";
+            renderArea.innerHTML = html;
+
+            const canvas = await html2canvas(renderArea, {
+                scale: 2,
+                backgroundColor: '#ffffff'
+            });
+
+            await new Promise(resolve => {
+                canvas.toBlob((blob) => {
+                    const newName = `${baseName}.png`;
+                    addResultToGrid(blob, newName, "DOCX");
+                    resolve();
+                }, 'image/png');
+            });
+            renderArea.innerHTML = '';
+            renderArea.className = "";
+        }
+
+        // PowerPoint to PNG (Styled as Slide Cards)
+        async function processPptx(file) {
+            const zip = await JSZip.loadAsync(file);
+            const baseName = file.name.replace(/\.[^/.]+$/, "");
+
+            // Find slide files
+            const slideFiles = Object.keys(zip.files).filter(path => path.match(/^ppt\/slides\/slide\d+\.xml$/));
+            
+            slideFiles.sort((a, b) => {
+                const numA = parseInt(a.match(/slide(\d+)\.xml/)[1]);
+                const numB = parseInt(b.match(/slide(\d+)\.xml/)[1]);
+                return numA - numB;
+            });
+
+            if (slideFiles.length === 0) {
+                throw new Error("スライドデータが見つかりませんでした。");
+            }
+
+            for (const path of slideFiles) {
+                const xmlStr = await zip.file(path).async("string");
+                const parser = new DOMParser();
+                const xmlDoc = parser.parseFromString(xmlStr, "text/xml");
+                const slideNum = path.match(/slide(\d+)\.xml/)[1];
+                
+                // Extract text
+                const textNodes = xmlDoc.getElementsByTagName("a:t");
+                let slideText = "";
+                for (let i = 0; i < textNodes.length; i++) {
+                    slideText += textNodes[i].textContent + "\n";
+                }
+
+                // Render as Slide Card
+                renderArea.className = "ppt-slide";
+                renderArea.innerHTML = `
+                    <div class="ppt-header">Slide ${slideNum}</div>
+                    <div class="ppt-content">${slideText.trim() || "(No text content detected)"}</div>
+                    <div class="ppt-footer">${file.name}</div>
+                `;
+
+                const canvas = await html2canvas(renderArea, {
+                    scale: 2,
+                    backgroundColor: '#ffffff'
+                });
+
+                await new Promise(resolve => {
+                    canvas.toBlob((blob) => {
+                        const newName = `${baseName}_slide${slideNum}.png`;
+                        addResultToGrid(blob, newName, "PPTX");
+                        resolve();
+                    }, 'image/png');
+                });
+            }
+            renderArea.innerHTML = '';
+            renderArea.className = "";
+        }
+
+        // Text to PNG (A4 Paper Style)
+        async function processText(file) {
+            const text = await file.text();
+            const baseName = file.name.replace(/\.[^/.]+$/, "");
+            
+            // Render text file as A4 paper doc
+            renderArea.className = "a4-paper";
+            // Escape HTML just in case
+            const safeText = text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+            renderArea.innerHTML = `<pre style="white-space: pre-wrap; font-family: monospace; font-size: 10pt;">${safeText}</pre>`;
+
+            const canvas = await html2canvas(renderArea, {
+                scale: 2,
+                backgroundColor: '#ffffff'
+            });
+
+            await new Promise(resolve => {
+                canvas.toBlob((blob) => {
+                    const newName = `${baseName}.png`;
+                    addResultToGrid(blob, newName, "TXT");
+                    resolve();
+                }, 'image/png');
+            });
+            renderArea.innerHTML = '';
+            renderArea.className = "";
+        }
+
+        // --- UI Helpers ---
+
+        function addResultToGrid(blob, filename, type) {
+            const url = URL.createObjectURL(blob);
+            convertedFiles.push({ blob, filename, url });
+
+            const template = document.getElementById('cardTemplate');
+            const clone = template.content.cloneNode(true);
+
+            // Populate Data
+            const img = clone.querySelector('img');
+            img.src = url;
+            
+            clone.querySelector('.filename').textContent = filename;
+            clone.querySelector('.filesize').textContent = formatSize(blob.size);
+            clone.querySelector('.type-badge').textContent = type;
+
+            // Add Actions
+            const downloadBtn = clone.querySelector('.download-btn');
+            downloadBtn.onclick = (e) => {
+                e.stopPropagation();
+                saveAs(blob, filename);
+            };
+
+            const previewBtn = clone.querySelector('.preview-btn');
+            const card = clone.querySelector('.preview-card');
+            
+            const openPreview = () => {
+                document.getElementById('lightboxImg').src = url;
+                document.getElementById('lightbox').classList.remove('hidden');
+            };
+            
+            previewBtn.onclick = (e) => { e.stopPropagation(); openPreview(); };
+            card.onclick = openPreview;
+
+            // Animations
+            lucide.createIcons({ root: clone });
+            outputGrid.prepend(clone); 
+            
+            requestAnimationFrame(() => {
+                const addedCard = outputGrid.firstElementChild;
+                addedCard.style.opacity = '0';
+                addedCard.style.transform = 'translateY(10px)';
+                requestAnimationFrame(() => {
+                    addedCard.style.transition = 'all 0.4s ease-out';
+                    addedCard.style.opacity = '1';
+                    addedCard.style.transform = 'translateY(0)';
+                });
+            });
+        }
+
+        function clearAll() {
+            convertedFiles.forEach(f => URL.revokeObjectURL(f.url));
+            convertedFiles = [];
+            outputGrid.innerHTML = '';
+            controlsArea.classList.add('hidden');
+            updateCount();
+            fileInput.value = '';
+        }
+
+        function downloadAllAsZip() {
+            if (convertedFiles.length === 0) return;
+
+            const zip = new JSZip();
+            const folder = zip.folder("png_files");
+
+            const nameCounts = {};
+
+            convertedFiles.forEach(file => {
+                let cleanName = file.filename;
+                if (nameCounts[cleanName]) {
+                    nameCounts[cleanName]++;
+                    const parts = cleanName.split('.');
+                    const ext = parts.pop();
+                    const base = parts.join('.');
+                    cleanName = `${base}_(${nameCounts[file.filename]}).${ext}`;
+                } else {
+                    nameCounts[cleanName] = 0;
+                }
+                folder.file(cleanName, file.blob);
+            });
+
+            downloadAllBtn.textContent = "ZIP作成中...";
+            downloadAllBtn.disabled = true;
+
+            zip.generateAsync({type:"blob"})
+            .then(function(content) {
+                saveAs(content, "converted_images.zip");
+                downloadAllBtn.innerHTML = '<i data-lucide="download" class="w-4 h-4"></i> すべてZIPでダウンロード';
+                downloadAllBtn.disabled = false;
+                lucide.createIcons();
+            });
+        }
+
+        // --- Utilities ---
+
+        function showControls() {
+            controlsArea.classList.remove('hidden');
+        }
+
+        function setProcessing(bool) {
+            isProcessing = bool;
+            if (bool) {
+                processingIndicator.classList.remove('hidden');
+                dropZone.classList.add('opacity-50', 'pointer-events-none');
+            } else {
+                processingIndicator.classList.add('hidden');
+                dropZone.classList.remove('opacity-50', 'pointer-events-none');
+            }
+        }
+
+        function updateCount() {
+            countBadge.textContent = convertedFiles.length;
+        }
+
+        function formatSize(bytes) {
+            if (bytes === 0) return '0 B';
+            const k = 1024;
+            const sizes = ['B', 'KB', 'MB', 'GB'];
+            const i = Math.floor(Math.log(bytes) / Math.log(k));
+            return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i];
+        }
+
+        function openHelp() {
+            const modal = document.getElementById('helpModal');
+            modal.classList.remove('hidden');
+            lucide.createIcons();
+        }
+
+        function closeHelp() {
+            document.getElementById('helpModal').classList.add('hidden');
+        }
+
+        function closeLightbox() {
+            document.getElementById('lightbox').classList.add('hidden');
+        }
+
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape') {
+                closeLightbox();
+                closeHelp();
+            }
+        });
+
+    </script>
+</body>
+</html>
